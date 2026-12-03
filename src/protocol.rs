@@ -9,7 +9,7 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-use tracing::{error, instrument};
+use tracing::{debug, error, instrument};
 
 use crate::{
     channels::{Channel, ChannelMap},
@@ -24,7 +24,7 @@ use crate::{
 macro_rules! return_error {
     ($msg:expr) => {
         if let Err(e) = $msg {
-            return Poll::Ready(Err(e));
+            return Poll::Ready(Some(Err(e)));
         }
     };
 }
@@ -102,6 +102,9 @@ pub struct Protocol {
     outbound_tx: Sender<Vec<ChannelMessage>>,
     queued_events: VecDeque<Event>,
     handshake_emitted: bool,
+    /// Whether the other side has closed the connection. Once the events that leaves are
+    /// handed out, the stream ends.
+    inbound_ended: bool,
 }
 
 impl std::fmt::Debug for Protocol {
@@ -139,6 +142,7 @@ impl Protocol {
             outbound_rx,
             queued_events: VecDeque::new(),
             handshake_emitted: false,
+            inbound_ended: false,
         }
     }
 
@@ -181,7 +185,7 @@ impl Protocol {
     }
 
     #[instrument(skip_all, fields(initiator = ?self.is_initiator()))]
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<Event>> {
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Event>>> {
         let this = self.get_mut();
 
         // Initiator needs to send and receive a message before proceeding
@@ -189,6 +193,9 @@ impl Protocol {
             return_error!(this.poll_outbound_write(cx));
             return_error!(this.poll_inbound_read(cx));
             if this.io.handshake_hash().is_none() {
+                if this.inbound_ended {
+                    return Poll::Ready(None);
+                }
                 return Poll::Pending;
             }
         }
@@ -196,13 +203,13 @@ impl Protocol {
         if !this.handshake_emitted {
             if let Some(remote_pubkey) = this.io.remote_public_key() {
                 this.handshake_emitted = true;
-                return Poll::Ready(Ok(Event::Handshake(remote_pubkey)));
+                return Poll::Ready(Some(Ok(Event::Handshake(remote_pubkey))));
             }
         }
 
         // Drain queued events first.
         if let Some(event) = this.queued_events.pop_front() {
-            return Poll::Ready(Ok(event));
+            return Poll::Ready(Some(Ok(event)));
         }
 
         // Read and process incoming messages.
@@ -216,10 +223,12 @@ impl Protocol {
 
         // Check if any events are enqueued.
         if let Some(event) = this.queued_events.pop_front() {
-            Poll::Ready(Ok(event))
-        } else {
-            Poll::Pending
+            return Poll::Ready(Some(Ok(event)));
         }
+        if this.inbound_ended {
+            return Poll::Ready(None);
+        }
+        Poll::Pending
     }
 
     /// Poll commands.
@@ -259,16 +268,47 @@ impl Protocol {
     /// Poll for inbound messages and process them.
     #[instrument(skip_all, err)]
     fn poll_inbound_read(&mut self, cx: &mut Context<'_>) -> Result<()> {
+        if self.inbound_ended {
+            return Ok(());
+        }
         loop {
             match self.io.poll_inbound(cx) {
                 Poll::Ready(Some(result)) => {
                     let messages = result?;
                     self.on_inbound_channel_messages(messages)?;
                 }
-                Poll::Ready(None) => return Ok(()),
+                Poll::Ready(None) => return self.on_inbound_ended(),
                 Poll::Pending => return Ok(()),
             }
         }
+    }
+
+    /// The other side closed the connection: every channel is closed with it, as protomux
+    /// closes its channels when its stream ends. Each is closed as if the other side had sent
+    /// `Close` for it (see `on_close`): whoever holds the channel gets the `Close` message, the
+    /// channel is marked closed, and an `Event::Close` follows.
+    fn on_inbound_ended(&mut self) -> Result<()> {
+        debug!("the other side closed the connection, closing every channel");
+        self.inbound_ended = true;
+        let channels: Vec<(DiscoveryKey, Option<usize>)> = self
+            .channels
+            .iter()
+            .map(|channel| (*channel.discovery_key(), channel.remote_id()))
+            .collect();
+        for (discovery_key, remote_id) in channels {
+            // Only a channel the other side opened was ever handed to anyone.
+            if let Some(remote_id) = remote_id {
+                self.channels.forward_inbound_message_tolerate_closed(
+                    remote_id,
+                    Message::Close(Close {
+                        channel: remote_id as u64,
+                    }),
+                )?;
+            }
+            self.channels.remove(&discovery_key);
+            self.queue_event(Event::Close(discovery_key));
+        }
+        Ok(())
     }
 
     /// Poll for outbound messages and write them.
@@ -461,11 +501,7 @@ impl Protocol {
 impl Stream for Protocol {
     type Item = Result<Event>;
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match Protocol::poll_next(self, cx) {
-            Poll::Ready(Ok(e)) => Poll::Ready(Some(Ok(e))),
-            Poll::Ready(Err(e)) => Poll::Ready(Some(Err(e))),
-            Poll::Pending => Poll::Pending,
-        }
+        Protocol::poll_next(self, cx)
     }
 }
 

@@ -211,3 +211,47 @@ async fn two_opens_queued_before_first_flush() -> anyhow::Result<()> {
     assert_eq!(proto_b.channels().count(), 2);
     Ok(())
 }
+
+/// When the other side closes the connection, every channel closes with it, as if the other
+/// side had sent `Close`, and the protocol stream ends, as protomux's do, rather than waiting
+/// forever for more.
+#[tokio::test]
+async fn the_other_side_closing_the_connection_ends_the_stream_and_its_channels()
+-> anyhow::Result<()> {
+    let (proto_a, proto_b) = create_pair();
+    let key = [7u8; 32];
+    proto_a.open(key).await?;
+    proto_b.open(key).await?;
+    // Both driven at once: each side's channel needs the other's handshake and open.
+    let (driving_a, driving_b) = (drive_until_channel(proto_a), drive_until_channel(proto_b));
+    let (proto_a, channel_a) = driving_a.await??;
+    let (mut proto_b, mut channel_b) = driving_b.await??;
+
+    drop(channel_a);
+    drop(proto_a);
+
+    let rest = tokio::time::timeout(Duration::from_secs(2), async {
+        let mut events = Vec::new();
+        while let Some(event) = proto_b.next().await {
+            events.push(event?);
+        }
+        Ok::<_, io::Error>(events)
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("the protocol stream never ended"))??;
+    assert!(
+        rest.iter()
+            .any(|event| matches!(event, Event::Close(dkey) if *dkey == discovery_key(&key))),
+        "expected the channel's Close, got {rest:?}"
+    );
+    // The channel is closed as if the other side had sent `Close`.
+    let channel_message = tokio::time::timeout(Duration::from_secs(2), channel_b.next())
+        .await
+        .map_err(|_| anyhow::anyhow!("the channel never heard it was closed"))?;
+    assert!(
+        matches!(channel_message, Some(Message::Close(_))),
+        "expected Close, got {channel_message:?}"
+    );
+    assert!(channel_b.closed());
+    Ok(())
+}

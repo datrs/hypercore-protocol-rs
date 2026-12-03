@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* When the other side closes the connection, every channel is closed as if it had sent `Close`
+  (an `Event::Close` per channel), and the `Protocol` stream then ends, as protomux does.
+  Needs a `hypercore_handshake` whose `Cipher` stream ends on EOF.
 * README and crate docs now describe the crate's current scope: channel multiplexing and wire
   messages over an already-encrypted `CipherTrait` connection.
 

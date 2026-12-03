@@ -90,3 +90,8 @@ harness = false
 [[bench]]
 name = "pipe"
 harness = false
+
+# The local checkout, for the cipher ending its stream when the other side closes the
+# connection; drop once hypercore_handshake is released with it.
+[patch.crates-io]
+hypercore_handshake = { path = "../handshake" }
