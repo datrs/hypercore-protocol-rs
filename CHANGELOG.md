@@ -13,7 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* README and crate docs now describe the crate's current scope: channel multiplexing and wire
+  messages over an already-encrypted `CipherTrait` connection.
+
 ### Removed
+
+* `BoxedStream`, which was exported but unused since `Protocol::new` takes a `CipherTrait`.
+* The `wasm-bindgen` feature and the unused `futures-timer` dependency it configured. WASM
+  builds need no feature flag.
 
 
 

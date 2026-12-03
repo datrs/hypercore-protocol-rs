@@ -7,24 +7,25 @@ the wire protocol implementation in
 [the original Javascript version](https://github.com/holepunchto/hypercore). This
 crate targets the Hypercore LTS version 10.
 
-This crate provides a low-level streaming API to hypercore-protocol and exposes an
-interface that should make it easy to implement actual protocol logic on top.
+This crate multiplexes hypercore replication channels over a single connection and
+encodes and decodes the hypercore wire messages. It sits between the transport and the
+replication logic:
 
-This crate uses either [async-std](https://async.rs) or [tokio](https://tokio.rs/)
-for async IO, [snow](https://github.com/mcginty/snow) for the Noise handshake and
-[RustCrypto's crypto_secretsteram](https://github.com/RustCrypto/nacl-compat/tree/master/crypto_secretstream)
-for encryption.
+- Below it, [hypercore_handshake](https://crates.io/crates/hypercore_handshake) does the
+  Noise handshake and `crypto_secretstream` encryption. `Protocol::new` takes the resulting
+  encrypted, message-framed connection (`Box<dyn CipherTrait>`), for example a hyperswarm
+  connection.
+- Above it, [hypercore](https://crates.io/crates/hypercore) decides which messages to send
+  to replicate a core.
+
+The crate is runtime-agnostic: it is driven by polling the `Protocol` stream.
 
 ## Features
 
-- [x] Complete the Noise handshake
-- [x] Establish libsodium's `crypto_secretstream`.
 - [x] Open channels with a key
 - [x] Accept channels opened by the remote end if your end knows the key
-- [x] Create and verify capability hashes
+- [x] Create and verify capability hashes from the connection's handshake hash
 - [x] Send and receive all protocol messages
-- [x] Support `async-std` or `tokio` runtimes
-- [x] Support WASM
 - [x] Test Javascript interoperability
 - [ ] Support the new [manifest](https://github.com/holepunchto/hypercore/blob/main/lib/manifest.js) in the wire protocol to remain compatible with upcoming v11
 - [ ] Finalize documentation and release v1.0.0

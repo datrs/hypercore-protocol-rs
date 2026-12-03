@@ -32,7 +32,6 @@ blake2 = "0.10"
 hex = "0.4"
 tracing = "0.1"
 pretty-hash = "0.4"
-futures-timer = "3"
 futures-lite = "1"
 sha2 = "0.10"
 curve25519-dalek = "4"
@@ -70,9 +69,6 @@ version = "0.4.0"
 features = ["serde", "integration_utils"]
 
 [features]
-wasm-bindgen = [
-  "futures-timer/wasm-bindgen"
-]
 # Used only in interoperability tests under tests/js-interop which use the javascript version of hypercore
 # to verify that this crate works. To run them, use:
 # cargo test --features js_tests
