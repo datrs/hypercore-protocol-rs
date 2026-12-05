@@ -71,15 +71,15 @@ impl fmt::Debug for Event {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Event::Handshake(remote_key) => {
-                write!(f, "Handshake(remote_key={})", &pretty_hash(remote_key))
+                write!(f, "Handshake(remote_key={})", pretty_hash(remote_key))
             }
             Event::DiscoveryKey(discovery_key) => {
-                write!(f, "DiscoveryKey({})", &pretty_hash(discovery_key))
+                write!(f, "DiscoveryKey({})", pretty_hash(discovery_key))
             }
             Event::Channel(channel) => {
-                write!(f, "Channel({})", &pretty_hash(channel.discovery_key()))
+                write!(f, "Channel({})", pretty_hash(channel.discovery_key()))
             }
-            Event::Close(discovery_key) => write!(f, "Close({})", &pretty_hash(discovery_key)),
+            Event::Close(discovery_key) => write!(f, "Close({})", pretty_hash(discovery_key)),
             Event::LocalSignal((name, data)) => {
                 write!(f, "LocalSignal(name={},len={})", name, data.len())
             }
@@ -200,11 +200,11 @@ impl Protocol {
             }
         }
         // Emit handshake event on first poll
-        if !this.handshake_emitted {
-            if let Some(remote_pubkey) = this.io.remote_public_key() {
-                this.handshake_emitted = true;
-                return Poll::Ready(Some(Ok(Event::Handshake(remote_pubkey))));
-            }
+        if !this.handshake_emitted
+            && let Some(remote_pubkey) = this.io.remote_public_key()
+        {
+            this.handshake_emitted = true;
+            return Poll::Ready(Some(Ok(Event::Handshake(remote_pubkey))));
         }
 
         // Drain queued events first.

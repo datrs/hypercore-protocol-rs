@@ -298,7 +298,7 @@ impl fmt::Display for Message {
                 msg.seek.is_some(),
                 msg.upgrade.is_some(),
             ),
-            _ => write!(f, "{:?}", &self),
+            _ => write!(f, "{:?}", self),
         }
     }
 }

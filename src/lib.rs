@@ -26,7 +26,16 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_debug_implementations, nonstandard_style)]
-#![warn(missing_docs, clippy::needless_pass_by_ref_mut, unreachable_pub)]
+#![warn(
+    unreachable_pub,
+    missing_debug_implementations,
+    missing_docs,
+    redundant_lifetimes,
+    non_local_definitions,
+    clippy::needless_pass_by_value,
+    clippy::needless_pass_by_ref_mut,
+    clippy::enum_glob_use
+)]
 
 mod channels;
 mod constants;
