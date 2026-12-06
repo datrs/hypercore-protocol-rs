@@ -13,11 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-* When the other side closes the connection, every channel is closed as if it had sent `Close`
-  (an `Event::Close` per channel), and the `Protocol` stream then ends, as protomux does.
-  Needs a `hypercore_handshake` whose `Cipher` stream ends on EOF.
+* Breaking: requires `hypercore_handshake` 0.7. `Protocol::new` takes its `CipherTrait`, so a
+  `Cipher` from 0.6 no longer fits; upgrade it alongside.
 * README and crate docs now describe the crate's current scope: channel multiplexing and wire
   messages over an already-encrypted `CipherTrait` connection.
+* Clippy lints more of the crate (`missing_debug_implementations`, `needless_pass_by_value`,
+  `enum_glob_use` and others).
+
+### Fixed
+
+* When the other side closed the connection, `Protocol` stayed pending forever, so whoever drove
+  it could not tell the peer was gone. Now every channel is closed as if the other side had sent
+  `Close` (an `Event::Close` per channel), and the `Protocol` stream then ends, as protomux does.
+  This relies on `hypercore_handshake` 0.7's `Cipher` stream ending on EOF.
 
 ### Removed
 
