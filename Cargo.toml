@@ -39,7 +39,7 @@ crypto_secretstream = "0.2"
 futures = "0.3.31"
 compact-encoding = "2"
 thiserror = "2.0.12"
-hypercore_handshake = "0.6.0"
+hypercore_handshake = "0.7.0"
 
 [dev-dependencies.hypercore]
 features = ["shared-core"]
@@ -90,8 +90,3 @@ harness = false
 [[bench]]
 name = "pipe"
 harness = false
-
-# The local checkout, for the cipher ending its stream when the other side closes the
-# connection; drop once hypercore_handshake is released with it.
-[patch.crates-io]
-hypercore_handshake = { path = "../handshake" }

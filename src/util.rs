@@ -22,6 +22,10 @@ pub(crate) fn pretty_hash(key: &[u8]) -> String {
     pretty_hash::fmt(key).unwrap_or_else(|_| "<invalid>".into())
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "this fn needs to match the arg of Result::map_erro"
+)]
 pub(crate) fn map_channel_err<T>(err: async_channel::SendError<T>) -> Error {
     Error::new(
         ErrorKind::BrokenPipe,
