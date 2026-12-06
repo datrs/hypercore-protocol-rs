@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+### Fixed
+
+### Removed
+
+
+
+## [0.8.0] - 2026-12-06
+
+### Added
+
+### Changed
+
 * Breaking: requires `hypercore_handshake` 0.7. `Protocol::new` takes its `CipherTrait`, so a
   `Cipher` from 0.6 no longer fits; upgrade it alongside.
 * README and crate docs now describe the crate's current scope: channel multiplexing and wire
@@ -101,7 +113,8 @@ Support hypercore v0.13.0 which [removed generic parameters from Hypercore and S
 initial release
 
 <!-- next-url -->
-[Unreleased]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.6.1...v0.7.0
