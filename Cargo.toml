@@ -38,10 +38,8 @@ crypto_secretstream = "0.2"
 futures = "0.3.34"
 compact-encoding = "2"
 thiserror = "2.0.21"
-hypercore_handshake = "0.7.0"
-
-[dependencies.hypercore_schema]
-version = "0.3.0"
+hypercore_handshake = "0.8.0"
+hypercore_schema = "0.3.0"
 
 [dev-dependencies]
 rand = "0.10"
