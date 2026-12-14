@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+
+
+## [0.9.0] - 2026-12-14
+
+### Added
+
 * `Message::Reject` and `schema::Reject`: protomux's reject control message (`0x00 0x02`), sent
   by a peer that refuses a channel we opened, e.g. a JS peer with no core for the key.
 
@@ -134,7 +146,8 @@ Support hypercore v0.13.0 which [removed generic parameters from Hypercore and S
 initial release
 
 <!-- next-url -->
-[Unreleased]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.0...v0.7.1
