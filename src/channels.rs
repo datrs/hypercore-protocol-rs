@@ -24,7 +24,8 @@ use tracing::instrument;
 /// This is the handle that can be sent to other threads.
 #[derive(Clone)]
 pub struct Channel {
-    inbound_rx: Option<Receiver<Message>>,
+    // Boxed because async-channel's `Receiver` is `!Unpin`: it must stay put once polled.
+    inbound_rx: Option<Pin<Box<Receiver<Message>>>>,
     direct_inbound_tx: Sender<Message>,
     outbound_tx: Sender<Vec<ChannelMessage>>,
     key: Key,
@@ -60,7 +61,7 @@ impl Channel {
         closed: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            inbound_rx,
+            inbound_rx: inbound_rx.map(Box::pin),
             direct_inbound_tx,
             outbound_tx,
             key,
@@ -146,7 +147,7 @@ impl Channel {
     ///
     /// After taking the receiver, this Channel will not emit messages when
     /// polled as a stream. The returned receiver will.
-    pub fn take_receiver(&mut self) -> Option<Receiver<Message>> {
+    pub fn take_receiver(&mut self) -> Option<Pin<Box<Receiver<Message>>>> {
         self.inbound_rx.take()
     }
 
@@ -190,8 +191,8 @@ impl Stream for Channel {
         let this = self.get_mut();
         match this.inbound_rx.as_mut() {
             None => Poll::Ready(None),
-            Some(ref mut inbound_rx) => {
-                let message = ready!(Pin::new(inbound_rx).poll_next(cx));
+            Some(inbound_rx) => {
+                let message = ready!(inbound_rx.as_mut().poll_next(cx));
                 Poll::Ready(message)
             }
         }

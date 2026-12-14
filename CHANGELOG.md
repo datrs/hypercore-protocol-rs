@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 * Breaking: `Message` is `#[non_exhaustive]`; matches on it need a wildcard arm.
+* Breaking: `async-channel` bumped to 2, whose `Receiver` is `!Unpin`. `Channel::take_receiver`
+  returns `Pin<Box<Receiver<Message>>>`, which can be polled with `.as_mut()`. `Protocol` and
+  `Channel` are still `Unpin`.
 * `Protocol::open` for a key already opened on our side does nothing, rather than sending a
   second `Open` for it (which a JS peer rejects). Callers can't tell whether an earlier open was
   handled yet, since the other side's `Open` can raise `Event::DiscoveryKey` while ours is still

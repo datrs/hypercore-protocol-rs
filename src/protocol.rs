@@ -96,9 +96,10 @@ pub struct Protocol {
     io: MessageIo,
     is_initiator: bool,
     channels: ChannelMap,
-    command_rx: Receiver<Command>,
+    // Boxed because async-channel's `Receiver` is `!Unpin`: it must stay put once polled.
+    command_rx: Pin<Box<Receiver<Command>>>,
     command_tx: CommandTx,
-    outbound_rx: Receiver<Vec<ChannelMessage>>,
+    outbound_rx: Pin<Box<Receiver<Vec<ChannelMessage>>>>,
     outbound_tx: Sender<Vec<ChannelMessage>>,
     queued_events: VecDeque<Event>,
     handshake_emitted: bool,
@@ -136,10 +137,10 @@ impl Protocol {
             io: MessageIo::new(stream),
             is_initiator,
             channels: ChannelMap::new(),
-            command_rx,
+            command_rx: Box::pin(command_rx),
             command_tx: CommandTx(command_tx),
             outbound_tx,
-            outbound_rx,
+            outbound_rx: Box::pin(outbound_rx),
             queued_events: VecDeque::new(),
             handshake_emitted: false,
             inbound_ended: false,
@@ -233,7 +234,7 @@ impl Protocol {
 
     /// Poll commands.
     fn poll_commands(&mut self, cx: &mut Context<'_>) -> Result<()> {
-        while let Poll::Ready(Some(command)) = Pin::new(&mut self.command_rx).poll_next(cx) {
+        while let Poll::Ready(Some(command)) = self.command_rx.as_mut().poll_next(cx) {
             if let Err(e) = self.on_command(command) {
                 error!(error = ?e, "Error handling command");
                 return Err(e);
@@ -321,7 +322,7 @@ impl Protocol {
                 return Err(e);
             }
             // Send messages from outbound_rx
-            match Pin::new(&mut self.outbound_rx).poll_next(cx) {
+            match self.outbound_rx.as_mut().poll_next(cx) {
                 Poll::Ready(Some(mut messages)) => {
                     if !messages.is_empty() {
                         messages.retain(|message| self.on_outbound_message(message));

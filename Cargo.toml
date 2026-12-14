@@ -25,7 +25,7 @@ categories = [
 bench = false
 
 [dependencies]
-async-channel = "1"
+async-channel = "2"
 snow = { version = "0.10", features = ["risky-raw-split"] }
 rand = "0.10"
 blake2 = "0.10"
