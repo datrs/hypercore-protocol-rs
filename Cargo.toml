@@ -28,7 +28,7 @@ bench = false
 async-channel = "2"
 snow = { version = "0.10", features = ["risky-raw-split"] }
 rand = "0.10"
-blake2 = "0.10"
+blake2 = "0.11"
 hex = "0.4"
 tracing = "0.1"
 pretty-hash = "0.4"

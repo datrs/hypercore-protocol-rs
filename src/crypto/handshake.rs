@@ -110,7 +110,7 @@ fn replicate_capability(is_initiator: bool, key: &[u8], handshake_hash: &[u8]) -
     };
 
     let mut hasher =
-        Blake2bMac::<U32>::new_with_salt_and_personal(handshake_hash, &[], &[]).unwrap();
+        Blake2bMac::<U32>::new_with_salt_and_personal(Some(handshake_hash), &[], &[]).unwrap();
     hasher.update(&seed);
     hasher.update(key);
     let hash = hasher.finalize_fixed();
