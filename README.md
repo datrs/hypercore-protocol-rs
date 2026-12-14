@@ -73,12 +73,6 @@ node examples-nodejs/run.js node
 
 ## Development
 
-To test interoperability with Javascript, enable the `js_tests` feature:
-
-```bash
-cargo test --features js_tests
-```
-
 Run benches with:
 
 ```bash

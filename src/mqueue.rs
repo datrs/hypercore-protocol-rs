@@ -16,7 +16,7 @@ use futures::{Sink, Stream};
 use hypercore_handshake::{CipherTrait, state_machine::PUBLIC_KEYLEN};
 use tracing::{error, instrument, trace};
 
-use crate::message::{ChannelMessage, Message};
+use crate::message::ChannelMessage;
 
 /// Message IO layer that encodes/decodes `ChannelMessage` over a byte stream.
 ///
@@ -73,22 +73,20 @@ impl MessageIo {
                 break;
             }
 
-            // Batch queued messages, but never batch an `Open`/`Close` message together
-            // with anything else. `Vec<ChannelMessage>`'s multi-message wire encoding
-            // groups messages by channel number to avoid repeating it per message, but
-            // `Open`/`Close` don't have an outer channel number at all (it's embedded in
-            // their own payload, framed via a dedicated 2-byte prefix) — only the
-            // single-message path encodes them correctly. So an `Open`/`Close` at the
-            // front of the queue is sent alone; a batch otherwise stops right before one.
+            // Batch queued messages, but never batch a control message (`Open`, `Reject`,
+            // `Close`) together with anything else. `Vec<ChannelMessage>`'s multi-message
+            // encoding groups messages by channel number, but a control message has no outer
+            // channel number (its own payload carries one, behind a 2-byte prefix), and only
+            // the single-message path encodes that. So a control message at the front of the
+            // queue is sent alone, and a batch otherwise stops right before one.
             let mut messages = vec![];
             while let Some(front) = self.write_queue.front() {
-                let front_is_open_or_close =
-                    matches!(front.message, Message::Open(_) | Message::Close(_));
-                if front_is_open_or_close && !messages.is_empty() {
+                let front_is_control = front.message.is_control();
+                if front_is_control && !messages.is_empty() {
                     break;
                 }
                 messages.push(self.write_queue.pop_front().expect("front just checked"));
-                if front_is_open_or_close {
+                if front_is_control {
                     break;
                 }
             }

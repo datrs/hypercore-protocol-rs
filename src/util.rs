@@ -13,7 +13,7 @@ use crate::{DiscoveryKey, constants::DISCOVERY_NS_BUF};
 ///
 /// The discovery key is a 32 byte namespaced hash of the key.
 pub fn discovery_key(key: &[u8]) -> DiscoveryKey {
-    let mut hasher = Blake2bMac::<U32>::new_with_salt_and_personal(key, &[], &[]).unwrap();
+    let mut hasher = Blake2bMac::<U32>::new_with_salt_and_personal(Some(key), &[], &[]).unwrap();
     hasher.update(DISCOVERY_NS_BUF);
     hasher.finalize_fixed().as_slice().try_into().unwrap()
 }

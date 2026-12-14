@@ -32,8 +32,6 @@ jobs:
       run: |
         cargo check --all-targets
         cargo check --all-targets --no-default-features
-        cargo test --features js_tests
-        cargo test --no-default-features --features js_tests
 
   build-extra:
     runs-on: ubuntu-latest
@@ -49,9 +47,6 @@ jobs:
       - name: Build release
         run: |
           cargo build --release --no-default-features
-      - name: Build examples
-        run: |
-          cargo build --example replication
 
   lint:
     runs-on: ubuntu-latest

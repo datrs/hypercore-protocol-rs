@@ -1,6 +1,8 @@
 use _util::{create_pair, drive_until_channel, event_channel, event_discovery_key, next_event};
 use futures_lite::StreamExt;
-use hypercore_protocol::{DiscoveryKey, Event, Message, discovery_key, schema::*};
+use hypercore_protocol::{
+    Channel, CommandTx, DiscoveryKey, Event, Message, Protocol, discovery_key, schema::*,
+};
 use std::{io, time::Duration};
 use tokio::task;
 
@@ -253,5 +255,156 @@ async fn the_other_side_closing_the_connection_ends_the_stream_and_its_channels(
         "expected Close, got {channel_message:?}"
     );
     assert!(channel_b.closed());
+    Ok(())
+}
+
+/// Drive `proto` in the background, handing every event to the returned receiver. Open
+/// channels through the returned `CommandTx`, since the protocol itself moved into the task.
+fn drive_in_background(
+    mut proto: Protocol,
+) -> (
+    CommandTx,
+    tokio::sync::mpsc::UnboundedReceiver<Event>,
+    task::JoinHandle<io::Result<()>>,
+) {
+    let commands = proto.commands();
+    let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
+    let driving = task::spawn(async move {
+        while let Some(event) = proto.next().await {
+            let _ = events_tx.send(event?);
+        }
+        Ok(())
+    });
+    (commands, events_rx, driving)
+}
+
+/// The next channel, skipping the `Handshake` and any `DiscoveryKey` (raised when the other
+/// side's `Open` arrives before ours), failing after 2 s.
+async fn next_channel(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> anyhow::Result<Channel> {
+    loop {
+        match next_non_handshake_event(events).await? {
+            Event::Channel(channel) => return Ok(channel),
+            Event::DiscoveryKey(_) => {}
+            other => anyhow::bail!("expected a channel, got {other:?}"),
+        }
+    }
+}
+
+/// The next message on `channel`, failing after 2 s.
+async fn next_message(channel: &mut Channel) -> anyhow::Result<Option<Message>> {
+    tokio::time::timeout(Duration::from_secs(2), channel.next())
+        .await
+        .map_err(|_| anyhow::anyhow!("no message on the channel within 2 s"))
+}
+
+/// The next event that isn't a `Handshake`, failing after 2 s.
+async fn next_non_handshake_event(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<Event>,
+) -> anyhow::Result<Event> {
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .map_err(|_| anyhow::anyhow!("no event within 2 s"))?
+            .ok_or_else(|| anyhow::anyhow!("the protocol stream ended"))?;
+        if !matches!(event, Event::Handshake(_)) {
+            return Ok(event);
+        }
+    }
+}
+
+/// Opening a key that is already open on our side does nothing: one `Open` goes out, so the
+/// other side sees one channel. A second `Open` for the key is what a JS peer rejects.
+#[tokio::test]
+async fn opening_a_key_twice_opens_one_channel() -> anyhow::Result<()> {
+    let (proto_a, proto_b) = create_pair();
+    let key = [8u8; 32];
+    let (commands_a, mut events_a, _driving_a) = drive_in_background(proto_a);
+    let (commands_b, mut events_b, _driving_b) = drive_in_background(proto_b);
+    commands_a.open(key).await?;
+    commands_a.open(key).await?;
+    commands_b.open(key).await?;
+
+    let mut channel_a = next_channel(&mut events_a).await?;
+    let mut channel_b = next_channel(&mut events_b).await?;
+
+    // Everything A sent before this message, including any second `Open`, reached B first.
+    channel_a.send(want(0, 1)).await?;
+    assert_eq!(next_message(&mut channel_b).await?, Some(want(0, 1)));
+    channel_b.send(want(1, 1)).await?;
+    assert_eq!(next_message(&mut channel_a).await?, Some(want(1, 1)));
+    let extra_events_b: Vec<Event> = std::iter::from_fn(|| events_b.try_recv().ok()).collect();
+    assert!(
+        extra_events_b.is_empty(),
+        "B should see a single channel, got more events: {extra_events_b:?}"
+    );
+    Ok(())
+}
+
+/// After a channel closes, opening its key again opens a new channel.
+#[tokio::test]
+async fn a_closed_channel_can_be_opened_again() -> anyhow::Result<()> {
+    let (proto_a, proto_b) = create_pair();
+    let key = [9u8; 32];
+    let (commands_a, mut events_a, _driving_a) = drive_in_background(proto_a);
+    let (commands_b, mut events_b, _driving_b) = drive_in_background(proto_b);
+    commands_a.open(key).await?;
+    commands_b.open(key).await?;
+    let channel_a = next_channel(&mut events_a).await?;
+    let _channel_b = next_channel(&mut events_b).await?;
+
+    channel_a.close().await?;
+    assert!(matches!(
+        next_non_handshake_event(&mut events_a).await?,
+        Event::Close(_)
+    ));
+    assert!(matches!(
+        next_non_handshake_event(&mut events_b).await?,
+        Event::Close(_)
+    ));
+
+    commands_a.open(key).await?;
+    commands_b.open(key).await?;
+    let channel_a = next_channel(&mut events_a).await?;
+    let mut channel_b = next_channel(&mut events_b).await?;
+    channel_a.send(want(2, 1)).await?;
+    assert_eq!(next_message(&mut channel_b).await?, Some(want(2, 1)));
+    Ok(())
+}
+
+/// When the other side rejects a channel we opened, as JS does for a key it has no core for,
+/// only that channel closes: the connection and its other channels carry on.
+#[tokio::test]
+async fn a_rejected_channel_closes_alone() -> anyhow::Result<()> {
+    let (proto_a, proto_b) = create_pair();
+    let shared_key = [10u8; 32];
+    let rejected_key = [11u8; 32];
+    let (commands_a, mut events_a, _driving_a) = drive_in_background(proto_a);
+    let (commands_b, mut events_b, _driving_b) = drive_in_background(proto_b);
+    commands_a.open(shared_key).await?;
+    commands_b.open(shared_key).await?;
+    let mut channel_a = next_channel(&mut events_a).await?;
+    let channel_b = next_channel(&mut events_b).await?;
+
+    // A's second channel gets local id 2. B has no core for it: it learns the key, then
+    // rejects it. Rust never rejects on its own, so B sends the reject through its channel,
+    // which puts the same `0x00 0x02 <id>` frame on the wire as JS's protomux.
+    commands_a.open(rejected_key).await?;
+    assert_eq!(
+        event_discovery_key(next_non_handshake_event(&mut events_b).await?),
+        discovery_key(&rejected_key)
+    );
+    channel_b
+        .send(Message::Reject(Reject { channel: 2 }))
+        .await?;
+
+    match next_non_handshake_event(&mut events_a).await? {
+        Event::Close(closed) => assert_eq!(closed, discovery_key(&rejected_key)),
+        other => panic!("expected the rejected channel's Close, got {other:?}"),
+    }
+    channel_b.send(want(3, 1)).await?;
+    assert_eq!(next_message(&mut channel_a).await?, Some(want(3, 1)));
+    assert!(!channel_a.closed());
     Ok(())
 }

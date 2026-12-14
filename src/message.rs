@@ -7,9 +7,18 @@ use pretty_hash::fmt as pretty_fmt;
 use std::{fmt, io};
 use tracing::{debug, instrument, trace, warn};
 
-const OPEN_MESSAGE_PREFIX: [u8; 2] = [0, 1];
-const CLOSE_MESSAGE_PREFIX: [u8; 2] = [0, 3];
-const MULTI_MESSAGE_PREFIX: [u8; 2] = [0, 0];
+// protomux control message types. A frame starting with 0x00 is a control message, the next
+// byte being its type. Inside a batch, a control message is an entry on channel 0 whose first
+// byte is its type.
+const CONTROL_BATCH: u8 = 0;
+const CONTROL_OPEN: u8 = 1;
+const CONTROL_REJECT: u8 = 2;
+const CONTROL_CLOSE: u8 = 3;
+
+const OPEN_MESSAGE_PREFIX: [u8; 2] = [0, CONTROL_OPEN];
+const REJECT_MESSAGE_PREFIX: [u8; 2] = [0, CONTROL_REJECT];
+const CLOSE_MESSAGE_PREFIX: [u8; 2] = [0, CONTROL_CLOSE];
+const MULTI_MESSAGE_PREFIX: [u8; 2] = [0, CONTROL_BATCH];
 const CHANNEL_CHANGE_SEPERATOR: [u8; 1] = [0];
 
 #[instrument(skip_all err)]
@@ -18,19 +27,22 @@ pub(crate) fn decode_unframed_channel_messages(
 ) -> Result<(Vec<ChannelMessage>, usize), io::Error> {
     let og_len = buf.len();
     if og_len >= 3 && buf[0] == 0x00 {
-        // batch of NOT open/close messages
-        if buf[1] == 0x00 {
+        if buf[1] == CONTROL_BATCH {
             let (_, mut buf) = take_array::<2>(buf)?;
-            // Batch of messages
             let mut messages: Vec<ChannelMessage> = vec![];
 
             // First, there is the original channel
             let mut current_channel;
             (current_channel, buf) = u64::decode(buf)?;
             while !buf.is_empty() {
-                // Length of the message is inbetween here
+                // Each entry is its length, then the message. A length of 0 instead means the
+                // channel changes, to the id that follows.
                 let channel_message_length;
                 (channel_message_length, buf) = decode_usize(buf)?;
+                if channel_message_length == 0 {
+                    (current_channel, buf) = u64::decode(buf)?;
+                    continue;
+                }
                 if channel_message_length > buf.len() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -42,37 +54,25 @@ pub(crate) fn decode_unframed_channel_messages(
                         ),
                     ));
                 }
-                // Then the actual message
-                let channel_message;
-                let bl = buf.len();
-                (channel_message, buf) = ChannelMessage::decode_with_channel(buf, current_channel)?;
+                let (entry, rest) = buf.split_at(channel_message_length);
+                buf = rest;
+                let channel_message = if current_channel == 0 {
+                    let (control_type, body) = entry.split_first().expect("length is not 0");
+                    ChannelMessage::decode_control_message(*control_type, body)?.0
+                } else {
+                    ChannelMessage::decode_with_channel(entry, current_channel)?.0
+                };
                 trace!(
-                    "Decoded ChannelMessage::{:?} using [{} bytes]",
+                    "Decoded ChannelMessage::{:?} using [{channel_message_length} bytes]",
                     channel_message.message,
-                    bl - buf.len()
                 );
                 messages.push(channel_message);
-                // After that, if there is an extra 0x00, that means the channel
-                // changed. This works because of LE encoding, and channels starting
-                // from the index 1.
-                if !buf.is_empty() && buf[0] == 0x00 {
-                    (current_channel, buf) = u64::decode(buf)?;
-                }
             }
-            Ok((messages, og_len - buf.len()))
-        } else if buf[1] == 0x01 {
-            // Open message
-            let (channel_message, length) = ChannelMessage::decode_open_message(&buf[2..])?;
-            Ok((vec![channel_message], length + 2))
-        } else if buf[1] == 0x03 {
-            // Close message
-            let (channel_message, length) = ChannelMessage::decode_close_message(&buf[2..])?;
-            Ok((vec![channel_message], length + 2))
+            Ok((messages, og_len))
         } else {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "received invalid special message",
-            ))
+            let (channel_message, length) =
+                ChannelMessage::decode_control_message(buf[1], &buf[2..])?;
+            Ok((vec![channel_message], length + 2))
         }
     } else if buf.len() >= 2 {
         trace!("Decoding single ChannelMessage");
@@ -91,10 +91,13 @@ pub(crate) fn decode_unframed_channel_messages(
 fn vec_channel_messages_encoded_size(messages: &[ChannelMessage]) -> Result<usize, EncodingError> {
     Ok(match messages {
         [] => 0,
-        [msg] => match msg.message {
-            Message::Open(_) | Message::Close(_) => 2 + msg.encoded_size()?,
-            _ => msg.encoded_size()?,
-        },
+        [msg] => {
+            if msg.message.is_control() {
+                2 + msg.encoded_size()?
+            } else {
+                msg.encoded_size()?
+            }
+        }
         msgs => {
             let mut out = MULTI_MESSAGE_PREFIX.len();
             let mut current_channel: u64 = messages[0].channel;
@@ -116,10 +119,12 @@ fn vec_channel_messages_encoded_size(messages: &[ChannelMessage]) -> Result<usiz
 
 /// A protocol message.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 #[expect(missing_docs)]
 pub enum Message {
     Open(Open),
     Close(Close),
+    Reject(Reject),
     Synchronize(Synchronize),
     Request(Request),
     Cancel(Cancel),
@@ -148,6 +153,7 @@ macro_rules! message_from {
 message_from!(
     Open,
     Close,
+    Reject,
     Synchronize,
     Request,
     Cancel,
@@ -169,7 +175,7 @@ macro_rules! decode_message {
 
 impl CompactEncoding for Message {
     fn encoded_size(&self) -> Result<usize, EncodingError> {
-        let typ_size = if let Self::Open(_) | Self::Close(_) = &self {
+        let typ_size = if self.is_control() {
             0
         } else {
             self.typ().encoded_size()?
@@ -178,6 +184,7 @@ impl CompactEncoding for Message {
             Self::LocalSignal(_) => Ok(0),
             Self::Open(x) => x.encoded_size(),
             Self::Close(x) => x.encoded_size(),
+            Self::Reject(x) => x.encoded_size(),
             Self::Synchronize(x) => x.encoded_size(),
             Self::Request(x) => x.encoded_size(),
             Self::Cancel(x) => x.encoded_size(),
@@ -195,7 +202,7 @@ impl CompactEncoding for Message {
     #[instrument(skip_all, fields(name = self.name()))]
     fn encode<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a mut [u8], EncodingError> {
         debug!("Encoding {self:?}");
-        let rest = if let Self::Open(_) | Self::Close(_) = &self {
+        let rest = if self.is_control() {
             buffer
         } else {
             self.typ().encode(buffer)?
@@ -203,6 +210,7 @@ impl CompactEncoding for Message {
         match self {
             Self::Open(x) => x.encode(rest),
             Self::Close(x) => x.encode(rest),
+            Self::Reject(x) => x.encode(rest),
             Self::Synchronize(x) => x.encode(rest),
             Self::Request(x) => x.encode(rest),
             Self::Cancel(x) => x.encode(rest),
@@ -243,6 +251,12 @@ impl CompactEncoding for Message {
     }
 }
 impl Message {
+    /// Whether this is one of protomux's control messages (`Open`, `Reject`, `Close`), which
+    /// are framed by their own 2-byte prefix rather than by a channel id and type.
+    pub(crate) fn is_control(&self) -> bool {
+        matches!(self, Self::Open(_) | Self::Reject(_) | Self::Close(_))
+    }
+
     /// Wire type of this message.
     pub(crate) fn typ(&self) -> u64 {
         match self {
@@ -264,6 +278,7 @@ impl Message {
         match self {
             Message::Open(_) => "Open",
             Message::Close(_) => "Close",
+            Message::Reject(_) => "Reject",
             Message::Synchronize(_) => "Synchronize",
             Message::Request(_) => "Request",
             Message::Cancel(_) => "Cancel",
@@ -344,52 +359,42 @@ impl ChannelMessage {
         (self.channel, self.message)
     }
 
-    /// Decodes an open message for a channel message from a buffer.
-    ///
-    /// Note: `buf` has to have a valid length, and without the 3 LE
-    /// bytes in it
+    /// Decodes a protomux control message of type `control_type` (the byte after a frame's
+    /// leading 0x00, or the first byte of a channel-0 entry in a batch) from its `body`.
+    /// Returns the message and how many bytes of `body` it used.
     #[instrument(skip_all, err)]
-    pub(crate) fn decode_open_message(buf: &[u8]) -> io::Result<(Self, usize)> {
-        debug!("Decode ChannelMessage::Open");
-        let og_len = buf.len();
-        if og_len <= 5 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "received too short Open message",
-            ));
-        }
-
-        let (open_msg, buf) = Open::decode(buf)?;
-        Ok((
-            Self {
-                channel: open_msg.channel,
-                message: Message::Open(open_msg),
-            },
-            og_len - buf.len(),
-        ))
-    }
-
-    /// Decodes a close message for a channel message from a buffer.
-    ///
-    /// Note: `buf` has to have a valid length, and without the 3 LE
-    /// bytes in it
-    pub(crate) fn decode_close_message(buf: &[u8]) -> io::Result<(Self, usize)> {
-        debug!("Decode ChannelMessage::Close");
-        let og_len = buf.len();
-        if buf.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "received too short Close message",
-            ));
-        }
-        let (close, buf) = Close::decode(buf)?;
-        Ok((
-            Self {
-                channel: close.channel,
-                message: Message::Close(close),
-            },
-            og_len - buf.len(),
-        ))
+    pub(crate) fn decode_control_message(
+        control_type: u8,
+        body: &[u8],
+    ) -> io::Result<(Self, usize)> {
+        let (message, rest) = match control_type {
+            CONTROL_OPEN => {
+                let (open, rest) = Open::decode(body)?;
+                (Message::Open(open), rest)
+            }
+            CONTROL_REJECT => {
+                let (reject, rest) = Reject::decode(body)?;
+                (Message::Reject(reject), rest)
+            }
+            CONTROL_CLOSE => {
+                let (close, rest) = Close::decode(body)?;
+                (Message::Close(close), rest)
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("received invalid control message type {control_type}"),
+                ));
+            }
+        };
+        debug!("Decoded control message {}", message.name());
+        let channel = match &message {
+            Message::Open(open) => open.channel,
+            Message::Reject(reject) => reject.channel,
+            Message::Close(close) => close.channel,
+            _ => unreachable!("only control messages are decoded here"),
+        };
+        Ok((Self { channel, message }, body.len() - rest.len()))
     }
 
     #[instrument(err, skip_all)]
@@ -426,7 +431,7 @@ impl ChannelMessage {
 /// encode differently
 impl CompactEncoding for ChannelMessage {
     fn encoded_size(&self) -> Result<usize, EncodingError> {
-        let channel_size = if let Message::Open(_) | Message::Close(_) = &self.message {
+        let channel_size = if self.message.is_control() {
             0
         } else {
             self.channel.encoded_size()?
@@ -436,7 +441,7 @@ impl CompactEncoding for ChannelMessage {
     }
 
     fn encode<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a mut [u8], EncodingError> {
-        let rest = if let Message::Open(_) | Message::Close(_) = &self.message {
+        let rest = if self.message.is_control() {
             buffer
         } else {
             self.channel.encode(buffer)?
@@ -478,6 +483,7 @@ impl VecEncodable for ChannelMessage {
                 rest = match msg.message {
                     Message::Open(_) => write_array(&OPEN_MESSAGE_PREFIX, rest)?,
                     Message::Close(_) => write_array(&CLOSE_MESSAGE_PREFIX, rest)?,
+                    Message::Reject(_) => write_array(&REJECT_MESSAGE_PREFIX, rest)?,
                     _ => msg.channel.encode(rest)?,
                 };
                 msg.message.encode(rest)
@@ -648,6 +654,85 @@ mod tests {
         let (result, rest) = <Vec<ChannelMessage> as CompactEncoding>::decode(&buff)?;
         assert!(rest.is_empty());
         assert_eq!(result, msgs);
+        Ok(())
+    }
+
+    fn want(start: u64, length: u64) -> Message {
+        Message::Want(Want { start, length })
+    }
+
+    #[test]
+    fn a_reject_round_trips_alone() -> Result<(), EncodingError> {
+        let msgs = vec![ChannelMessage::new(
+            5,
+            Message::Reject(Reject { channel: 5 }),
+        )];
+        let buff = msgs.to_encoded_bytes()?;
+        assert_eq!(buff.as_ref(), [0, 2, 5], "protomux's reject frame");
+        let (result, rest) = <Vec<ChannelMessage> as CompactEncoding>::decode(&buff)?;
+        assert!(rest.is_empty());
+        assert_eq!(result, msgs);
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_spanning_channels_round_trips() -> Result<(), EncodingError> {
+        let msgs = vec![
+            ChannelMessage::new(1, want(1, 2)),
+            ChannelMessage::new(2, want(3, 4)),
+            ChannelMessage::new(1, want(5, 6)),
+        ];
+        let buff = msgs.to_encoded_bytes()?;
+        let (result, rest) = <Vec<ChannelMessage> as CompactEncoding>::decode(&buff)?;
+        assert!(rest.is_empty());
+        assert_eq!(result, msgs);
+        Ok(())
+    }
+
+    /// A corked JS protomux batches control messages too, as entries on channel 0 whose first
+    /// byte is the control type (`_write0` pushes `buffer.subarray(1)` of the standalone frame).
+    #[test]
+    fn control_messages_inside_a_js_batch_decode() -> Result<(), EncodingError> {
+        let want_on_channel_1 = [5, 1, 2]; // type 5 (Want), start 1, length 2
+        let open_on_channel_0 = {
+            let open = Open {
+                channel: 3,
+                protocol: "hypercore/alpha".into(),
+                discovery_key: vec![7; 32],
+                capability: None,
+            };
+            let mut entry = vec![1u8]; // control type: open
+            entry.extend(open.to_encoded_bytes()?.as_ref());
+            entry
+        };
+        let reject_on_channel_0 = [2, 4]; // control type: reject, our channel 4
+        let mut frame = vec![0, 0, 1]; // batch, starting on channel 1
+        frame.push(want_on_channel_1.len() as u8);
+        frame.extend(want_on_channel_1);
+        frame.extend([0, 0]); // length 0: the channel changes, to 0
+        frame.push(open_on_channel_0.len() as u8);
+        frame.extend(&open_on_channel_0);
+        frame.push(reject_on_channel_0.len() as u8);
+        frame.extend(reject_on_channel_0);
+
+        let (result, rest) = <Vec<ChannelMessage> as CompactEncoding>::decode(&frame)?;
+        assert!(rest.is_empty());
+        assert_eq!(
+            result,
+            vec![
+                ChannelMessage::new(1, want(1, 2)),
+                ChannelMessage::new(
+                    3,
+                    Message::Open(Open {
+                        channel: 3,
+                        protocol: "hypercore/alpha".into(),
+                        discovery_key: vec![7; 32],
+                        capability: None,
+                    })
+                ),
+                ChannelMessage::new(4, Message::Reject(Reject { channel: 4 })),
+            ]
+        );
         Ok(())
     }
 }

@@ -97,6 +97,32 @@ impl CompactEncoding for Close {
     }
 }
 
+/// Reject message: the other side refuses a channel we asked to open, e.g. because it has no
+/// core for that discovery key. protomux's `0x00 0x02` control message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reject {
+    /// The id we gave the channel in our `Open` (our local id for it).
+    pub channel: u64,
+}
+
+impl CompactEncoding for Reject {
+    fn encoded_size(&self) -> Result<usize, EncodingError> {
+        self.channel.encoded_size()
+    }
+
+    fn encode<'a>(&self, buffer: &'a mut [u8]) -> Result<&'a mut [u8], EncodingError> {
+        self.channel.encode(buffer)
+    }
+
+    fn decode(buffer: &[u8]) -> Result<(Self, &[u8]), EncodingError>
+    where
+        Self: Sized,
+    {
+        let (channel, rest) = u64::decode(buffer)?;
+        Ok((Self { channel }, rest))
+    }
+}
+
 /// Synchronize message. Type 0.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Synchronize {
