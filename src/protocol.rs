@@ -18,7 +18,7 @@ use crate::{
     message::{ChannelMessage, Message},
     mqueue::MessageIo,
     schema::*,
-    util::{map_channel_err, pretty_hash},
+    util::{discovery_key, map_channel_err, pretty_hash},
 };
 
 macro_rules! return_error {
@@ -350,6 +350,7 @@ impl Protocol {
         match message {
             Message::Open(msg) => self.on_open(remote_id, msg)?,
             Message::Close(msg) => self.on_close(remote_id, msg)?,
+            Message::Reject(msg) => self.on_reject(msg.channel),
             _ => self
                 .channels
                 .forward_inbound_message(remote_id as usize, message)?,
@@ -369,6 +370,19 @@ impl Protocol {
     /// Open a Channel with the given key. Adding it to our channel map
     #[instrument(skip_all)]
     fn command_open(&mut self, key: Key) -> Result<()> {
+        // One channel per key per connection, as in protomux: opening a key again would send a
+        // second `Open`, which a JS peer rejects. Callers can't tell whether their earlier open
+        // was handled yet (inbound messages are read before commands, so the other side's
+        // `Open` can raise `Event::DiscoveryKey` while ours is still queued), so repeating one
+        // is allowed and does nothing.
+        let discovery_key = discovery_key(&key);
+        if self.channels.is_attached_locally(&discovery_key) {
+            debug!(
+                discovery_key = pretty_hash(&discovery_key),
+                "channel already opened on our side, ignoring the repeated open"
+            );
+            return Ok(());
+        }
         // Create a new channel.
         let channel_handle = self.channels.attach_local(key);
         // Safe because attach_local always puts Some(local_id)
@@ -438,6 +452,22 @@ impl Protocol {
         let channel = self.channels.accept(local_id, self.outbound_tx.clone())?;
         self.queue_event(Event::Channel(channel));
         Ok(())
+    }
+
+    /// The other side refused a channel we opened, as JS does for a key it has no core for:
+    /// close just that channel. A reject for a channel we already closed ourselves is ignored.
+    fn on_reject(&mut self, local_id: u64) {
+        match self.channels.get_local(local_id as usize) {
+            Some(channel) => debug!(
+                discovery_key = pretty_hash(channel.discovery_key()),
+                "the other side rejected our channel, closing it"
+            ),
+            None => debug!(
+                local_id,
+                "the other side rejected a channel we no longer have, ignoring"
+            ),
+        }
+        self.close_local(local_id);
     }
 
     fn close_local(&mut self, local_id: u64) {

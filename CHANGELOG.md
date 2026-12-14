@@ -11,9 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* `Message::Reject` and `schema::Reject`: protomux's reject control message (`0x00 0x02`), sent
+  by a peer that refuses a channel we opened, e.g. a JS peer with no core for the key.
+
 ### Changed
 
+* Breaking: `Message` is `#[non_exhaustive]`; matches on it need a wildcard arm.
+* `Protocol::open` for a key already opened on our side does nothing, rather than sending a
+  second `Open` for it (which a JS peer rejects). Callers can't tell whether an earlier open was
+  handled yet, since the other side's `Open` can raise `Event::DiscoveryKey` while ours is still
+  queued, so they no longer need to track which keys they opened.
+
 ### Fixed
+
+* A Reject from the other side ended the whole connection ("received invalid special
+  message"). It now closes just the rejected channel, with an `Event::Close` for its key.
+* A batch that switched channels failed to decode: the channel id after the 0 separator was
+  read as a message length. A batch of messages for more than one channel ended the
+  connection.
+* Control messages (`Open`, `Reject`, `Close`) inside a batch, which a corked JS protomux sends
+  as entries on channel 0, were decoded as ordinary messages.
+* Each message in a batch is decoded from exactly its stated length.
 
 ### Removed
 

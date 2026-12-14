@@ -425,6 +425,13 @@ impl ChannelMap {
         }
     }
 
+    /// Whether we have opened the channel for `discovery_key` on our side.
+    pub(crate) fn is_attached_locally(&self, discovery_key: &[u8]) -> bool {
+        self.channels
+            .get(&hex::encode(discovery_key))
+            .is_some_and(|channel| channel.local_state.is_some())
+    }
+
     pub(crate) fn has_channel(&self, discovery_key: &[u8]) -> bool {
         let hdkey = hex::encode(discovery_key);
         self.channels.contains_key(&hdkey)
