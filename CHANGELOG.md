@@ -11,9 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+* Manifest exchange, as in JS hypercore 11 (and 10): `Synchronize::has_manifest` and
+  `Data::manifest`, which answers `Request::manifest`. `Data::into_proof` passes it on.
+
 ### Changed
 
 ### Fixed
+
+* `NoData`, `Want` and `Unwant` from JS hypercore 11, which may end in flags that version 10 does
+  not send. `NoData` always does, and the extra bytes were taken for another message.
 
 ### Removed
 

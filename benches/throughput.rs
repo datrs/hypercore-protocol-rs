@@ -180,6 +180,7 @@ fn msg_data(index: u64, value: Vec<u8>) -> Message {
         hash: None,
         seek: None,
         upgrade: None,
+        manifest: None,
     })
 }
 

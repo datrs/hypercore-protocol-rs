@@ -3,7 +3,8 @@ use compact_encoding::{
     take_array_mut, write_array, write_slice,
 };
 use hypercore_schema::{
-    DataBlock, DataHash, DataSeek, DataUpgrade, Proof, RequestBlock, RequestSeek, RequestUpgrade,
+    DataBlock, DataHash, DataSeek, DataUpgrade, Manifest, Proof, RequestBlock, RequestSeek,
+    RequestUpgrade,
 };
 use tracing::instrument;
 
@@ -138,6 +139,9 @@ pub struct Synchronize {
     pub uploading: bool,
     /// Upgrade possible
     pub can_upgrade: bool,
+    /// The sender can send its core's manifest, see [`Request::manifest`]. Only set for a core
+    /// whose key is its manifest's hash.
+    pub has_manifest: bool,
 }
 
 impl CompactEncoding for Synchronize {
@@ -149,6 +153,7 @@ impl CompactEncoding for Synchronize {
         let mut flags: u8 = if self.can_upgrade { 1 } else { 0 };
         flags |= if self.uploading { 2 } else { 0 };
         flags |= if self.downloading { 4 } else { 0 };
+        flags |= if self.has_manifest { 8 } else { 0 };
         let rest = write_array(&[flags], buffer)?;
         Ok(map_encode!(
             rest,
@@ -167,6 +172,7 @@ impl CompactEncoding for Synchronize {
         let can_upgrade = flags & 1 != 0;
         let uploading = flags & 2 != 0;
         let downloading = flags & 4 != 0;
+        let has_manifest = flags & 8 != 0;
         Ok((
             Synchronize {
                 fork,
@@ -175,6 +181,7 @@ impl CompactEncoding for Synchronize {
                 can_upgrade,
                 uploading,
                 downloading,
+                has_manifest,
             },
             rest,
         ))
@@ -196,8 +203,8 @@ pub struct Request {
     pub seek: Option<RequestSeek>,
     /// Request upgrade
     pub upgrade: Option<RequestUpgrade>,
-    // TODO what is this
-    /// Request manifest
+    /// Ask for the core's manifest along with whatever else is requested. A reader that only has
+    /// the core's key, which is the manifest's hash, needs it to verify signatures.
     pub manifest: bool,
     // TODO what is this
     // this could prob be usize
@@ -341,6 +348,8 @@ pub struct Data {
     pub seek: Option<DataSeek>,
     /// Response for upgrade request
     pub upgrade: Option<DataUpgrade>,
+    /// Response for manifest request. Boxed as it is large and only sent once per peer.
+    pub manifest: Option<Box<Manifest>>,
 }
 
 macro_rules! opt_encoded_size {
@@ -372,6 +381,7 @@ impl CompactEncoding for Data {
         opt_encoded_size!(&self.hash, out);
         opt_encoded_size!(&self.seek, out);
         opt_encoded_size!(&self.upgrade, out);
+        opt_encoded_size!(&self.manifest, out);
         Ok(out)
     }
 
@@ -380,6 +390,7 @@ impl CompactEncoding for Data {
         flags |= if self.hash.is_some() { 2 } else { 0 };
         flags |= if self.seek.is_some() { 4 } else { 0 };
         flags |= if self.upgrade.is_some() { 8 } else { 0 };
+        flags |= if self.manifest.is_some() { 16 } else { 0 };
         let rest = write_array(&[flags], buffer)?;
         let rest = map_encode!(rest, self.request, self.fork);
 
@@ -387,6 +398,7 @@ impl CompactEncoding for Data {
         let rest = opt_encoded_bytes!(&self.hash, rest);
         let rest = opt_encoded_bytes!(&self.seek, rest);
         let rest = opt_encoded_bytes!(&self.upgrade, rest);
+        let rest = opt_encoded_bytes!(&self.manifest, rest);
         Ok(rest)
     }
 
@@ -400,6 +412,8 @@ impl CompactEncoding for Data {
         let (hash, rest) = maybe_decode!(flags & 2 != 0, DataHash, rest);
         let (seek, rest) = maybe_decode!(flags & 4 != 0, DataSeek, rest);
         let (upgrade, rest) = maybe_decode!(flags & 8 != 0, DataUpgrade, rest);
+        let (manifest, rest) = maybe_decode!(flags & 16 != 0, Manifest, rest);
+        let manifest = manifest.map(Box::new);
         Ok((
             Data {
                 request,
@@ -408,6 +422,7 @@ impl CompactEncoding for Data {
                 hash,
                 seek,
                 upgrade,
+                manifest,
             },
             rest,
         ))
@@ -423,8 +438,18 @@ impl Data {
             hash: self.hash,
             seek: self.seek,
             upgrade: self.upgrade,
+            manifest: self.manifest.map(|manifest| *manifest),
         }
     }
+}
+
+/// Reads flags that JS hypercore 11 may put at the end of a message, and 10 never does. They can
+/// only be absent at the end of `buffer`, so the message must be the last thing in it.
+fn decode_optional_trailing_flags(buffer: &[u8]) -> Result<(u64, &[u8]), EncodingError> {
+    if buffer.is_empty() {
+        return Ok((0, buffer));
+    }
+    u64::decode(buffer)
 }
 
 /// No data message. Type 4.
@@ -448,6 +473,9 @@ impl CompactEncoding for NoData {
         Self: Sized,
     {
         let (request, rest) = u64::decode(buffer)?;
+        // JS hypercore 11 adds why it has no data. We ask another peer whatever the reason.
+        let (flags, rest) = decode_optional_trailing_flags(rest)?;
+        let (_reason, rest) = maybe_decode!(flags & 1 != 0, u64, rest);
         Ok((Self { request }, rest))
     }
 }
@@ -475,6 +503,8 @@ impl CompactEncoding for Want {
         Self: Sized,
     {
         let ((start, length), rest) = map_decode!(buffer, [u64, u64]);
+        // JS hypercore 11's `any` flag, which we have no use for.
+        let (_flags, rest) = decode_optional_trailing_flags(rest)?;
         Ok((Self { start, length }, rest))
     }
 }
@@ -502,6 +532,8 @@ impl CompactEncoding for Unwant {
         Self: Sized,
     {
         let ((start, length), rest) = map_decode!(buffer, [u64, u64]);
+        // JS hypercore 11's `any` flag, which we have no use for.
+        let (_flags, rest) = decode_optional_trailing_flags(rest)?;
         Ok((Self { start, length }, rest))
     }
 }
@@ -611,5 +643,27 @@ impl CompactEncoding for Extension {
     {
         let ((name, message), rest) = map_decode!(buffer, [String, Vec<u8>]);
         Ok((Self { name, message }, rest))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As JS hypercore 11 sends them, which always adds flags to `NoData`. Bytes left over would
+    /// be taken for another message.
+    #[test]
+    fn trailing_fields_of_hypercore_11_messages_are_consumed() -> Result<(), EncodingError> {
+        for no_data in [&[7][..], &[7, 0], &[7, 1, 2]] {
+            let (decoded, rest) = NoData::decode(no_data)?;
+            assert_eq!(decoded, NoData { request: 7 });
+            assert!(rest.is_empty());
+        }
+        for want in [&[3, 4][..], &[3, 4, 1]] {
+            let (start, length) = (3, 4);
+            assert_eq!(Want::decode(want)?, (Want { start, length }, &[][..]));
+            assert_eq!(Unwant::decode(want)?, (Unwant { start, length }, &[][..]));
+        }
+        Ok(())
     }
 }

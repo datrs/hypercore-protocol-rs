@@ -528,7 +528,8 @@ impl VecEncodable for ChannelMessage {
 mod tests {
     use super::*;
     use hypercore_schema::{
-        DataBlock, DataHash, DataSeek, DataUpgrade, Node, RequestBlock, RequestSeek, RequestUpgrade,
+        DataBlock, DataHash, DataSeek, DataUpgrade, Manifest, Node, RequestBlock, RequestSeek,
+        RequestUpgrade,
     };
 
     macro_rules! message_enc_dec {
@@ -557,6 +558,7 @@ mod tests {
                 uploading: true,
                 length: 5,
                 remote_length: 0,
+                has_manifest: true,
             }),
             Message::Request(Request {
                 id: 1,
@@ -576,7 +578,7 @@ mod tests {
                     start: 0,
                     length: 10
                 }),
-                manifest: false,
+                manifest: true,
                 priority: 0
             }),
             Message::Cancel(Cancel {
@@ -604,7 +606,8 @@ mod tests {
                     nodes: vec![Node::new(4, vec![0x04; 32], 400)],
                     additional_nodes: vec![Node::new(5, vec![0x05; 32], 500)],
                     signature: vec![0xAB; 32]
-                })
+                }),
+                manifest: Some(Box::new(Manifest::default_signer([0xCD; 32]))),
             }),
             Message::NoData(NoData {
                 request: 2,
@@ -643,6 +646,7 @@ mod tests {
             downloading: true,
             uploading: true,
             can_upgrade: true,
+            has_manifest: false,
         });
         let two = Message::Range(Range {
             drop: false,

@@ -78,3 +78,7 @@ harness = false
 [[bench]]
 name = "pipe"
 harness = false
+
+# Unreleased: `Manifest` and `Proof::manifest`.
+[patch.crates-io]
+hypercore_schema = { path = "../schema" }
