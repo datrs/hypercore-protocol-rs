@@ -1,6 +1,6 @@
 [package]
 name = "hypercore-protocol"
-version = "0.8.0"
+version = "0.9.0"
 license = "MIT OR Apache-2.0"
 description = "Replication protocol for Hypercore feeds"
 authors = [
@@ -39,7 +39,7 @@ futures = "0.3.34"
 compact-encoding = "2"
 thiserror = "2.0.21"
 hypercore_handshake = "0.8.0"
-hypercore_schema = "0.3.0"
+hypercore_schema = "0.4.0"
 
 [dev-dependencies]
 rand = "0.10"
