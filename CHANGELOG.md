@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Fixed
+
+### Removed
+
+
+
+## [0.10.0] - 2026-12-17
+
+### Added
+
 * Manifest exchange, as in JS hypercore 11 (and 10): `Synchronize::has_manifest` and
   `Data::manifest`, which answers `Request::manifest`. `Data::into_proof` passes it on.
 
@@ -154,7 +166,8 @@ Support hypercore v0.13.0 which [removed generic parameters from Hypercore and S
 initial release
 
 <!-- next-url -->
-[Unreleased]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/datrs/hypercore-protocol-rs/compare/v0.7.1...v0.7.2
