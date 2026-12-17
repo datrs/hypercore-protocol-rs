@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+* Breaking: `hypercore_schema` bumped to 0.4, whose `Proof` has a `manifest` field.
+
 ### Fixed
 
 * `NoData`, `Want` and `Unwant` from JS hypercore 11, which may end in flags that version 10 does

@@ -39,7 +39,7 @@ futures = "0.3.34"
 compact-encoding = "2"
 thiserror = "2.0.21"
 hypercore_handshake = "0.8.0"
-hypercore_schema = "0.3.0"
+hypercore_schema = "0.4.0"
 
 [dev-dependencies]
 rand = "0.10"
@@ -78,7 +78,3 @@ harness = false
 [[bench]]
 name = "pipe"
 harness = false
-
-# Unreleased: `Manifest` and `Proof::manifest`.
-[patch.crates-io]
-hypercore_schema = { path = "../schema" }
